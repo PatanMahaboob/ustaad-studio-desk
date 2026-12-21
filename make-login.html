@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Make a desk login · Ustaad Auto Spec</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@800&family=Figtree:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0a0a0b;--p:#141416;--p2:#1d1e21;--ink:#f2f2ef;--mute:#a3a6aa;--line:#2b2c2f;--red:#e0262f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;display:grid;place-items:center;min-height:100vh;padding:20px}
+form{width:min(560px,100%);background:var(--p);border:1px solid var(--line);border-radius:16px;padding:26px;display:grid;gap:16px}
+h1{font:800 40px/1.05 "Big Shoulders Display",sans-serif;margin:0}
+p{margin:0;color:var(--mute)}
+label{display:grid;gap:5px;font-size:14px;font-weight:600;color:var(--mute)}
+input,textarea{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border-radius:10px;border:1.5px solid var(--line);background:var(--p2);color:var(--ink);width:100%}
+textarea{font:14px/1.5 ui-monospace,Menlo,Consolas,monospace;min-height:96px;resize:vertical}
+:focus-visible{outline:2px solid var(--red);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px}
+button{min-height:44px;padding:0 18px;border-radius:999px;border:1.5px solid var(--line);background:var(--p2);color:var(--ink);font:600 15px Figtree,sans-serif;cursor:pointer}
+button.red{background:var(--red);border-color:var(--red);color:#fff}
+#msg.err{color:#ff8a8f}
+</style>
+</head>
+<body>
+<form id="f" novalidate>
+  <img src="img/logo-white.png" alt="Ustaad Auto Spec" style="height:34px;justify-self:start">
+  <h1>Make a desk login</h1>
+  <p>Type an ID and password. This page turns the password into a scrambled line for <b>config.js</b>. Nothing is sent anywhere.</p>
+  <label>ID (an email or any name, such as ravi@ustaad.desk)<input id="id" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+  <label>Password (at least 10 characters)<input id="a" type="password" autocomplete="new-password"></label>
+  <label>Type the password again<input id="b" type="password" autocomplete="new-password"></label>
+  <button class="red" type="submit">Make the line</button>
+  <p id="msg" role="status"></p>
+  <label id="outl" hidden>Copy this line into the deskLogins list in config.js<textarea id="out" readonly></textarea></label>
+  <div class="row" id="acts" hidden><button type="button" id="copy">Copy line</button></div>
+</form>
+<script>
+const $ = id => document.getElementById(id);
+async function pwHash(pw, salt) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const b = await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt:new TextEncoder().encode(salt), iterations:210000}, k, 256);
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+const say = (t, err) => { $('msg').textContent = t; $('msg').className = err ? 'err' : ''; };
+$('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const id = $('id').value.trim().toLowerCase(), a = $('a').value, b = $('b').value;
+  if (!/^[a-z0-9._@+-]{3,60}$/.test(id)) return say('Use 3 to 60 letters, numbers, dots, dashes or @ for the ID, with no spaces.', true);
+  if (a.length < 10) return say('Use at least 10 characters for the password.', true);
+  if (a !== b) return say('The two passwords do not match.', true);
+  const salt = [...crypto.getRandomValues(new Uint8Array(12))].map(x => x.toString(16).padStart(2, '0')).join('');
+  $('out').value = `    { id: '${id}', salt: '${salt}', hash: '${await pwHash(a, salt)}' },`;
+  $('a').value = $('b').value = '';
+  $('outl').hidden = $('acts').hidden = false;
+  say('Done. Paste the line into config.js, as LOGIN-GUIDE.md shows.');
+});
+$('copy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText($('out').value); say('Copied. Now paste it into config.js.'); }
+  catch { $('out').select(); say('Select the line and copy it with Ctrl+C.', true); }
+});
+</script>
+</body>
+</html>

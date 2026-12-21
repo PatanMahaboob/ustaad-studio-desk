@@ -127,7 +127,8 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
     <p id="lg-msg">Sign in with your studio ID and password.</p>
     <label>ID<input id="lg-em" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
     <label>Password<input id="lg-pw" type="password" autocomplete="current-password" required></label>
-    <label class="ck"><input type="checkbox" id="lg-show">Show password</label>
+    <div style="display:flex;flex-wrap:wrap;column-gap:20px"><label class="ck"><input type="checkbox" id="lg-show">Show password</label><label class="ck"><input type="checkbox" id="lg-rem" checked>Remember me</label></div>
+    <p class="note" style="margin:-8px 0 0">Remember me keeps this device signed in for 30 days. Leave it off on a shared device.</p>
     <button class="btn red" type="submit" id="lg-send">Sign in</button>
   </form>
 </div>
@@ -907,6 +908,7 @@ async function connect() {
   try { db = window.claude?.use ? await window.claude.use('db') : null; } catch { db = null; }
   clearTimeout(tm);
   if (!db) {
+    if (window.USTAAD_CONFIG?.deskLogins?.length && !(await localUnlocked())) { AUTH = 'local'; sync('Locked'); showLogin(); return; }
     LOCAL = true;
     try { const j = JSON.parse(localStorage.getItem(LKEY) || 'null'); if (j) COLS.forEach(c => S[c] = j[c] || {}); } catch {}
     try { navigator.storage?.persist?.(); } catch {}
@@ -917,7 +919,42 @@ async function connect() {
 }
 
 /* ---------- login and sync through Supabase ---------- */
-let sb = null, signedIn = false;
+let sb = null, signedIn = false, AUTH = '';
+/* Remember me: the sign-in is kept in localStorage (stays after the browser closes)
+   or in sessionStorage (ends when the browser is closed). */
+const REM = 'ustaad-remember', LASTID = 'ustaad-last-id', LOCK = 'ustaad-unlock';
+const remembered = () => localStorage.getItem(REM) !== '0';
+const authStore = {
+  getItem: k => (remembered() ? localStorage : sessionStorage).getItem(k),
+  setItem: (k, v) => (remembered() ? localStorage : sessionStorage).setItem(k, v),
+  removeItem: k => { localStorage.removeItem(k); sessionStorage.removeItem(k); }
+};
+$('lg-rem').checked = remembered();
+if (remembered() && localStorage.getItem(LASTID)) $('lg-em').value = localStorage.getItem(LASTID);
+function noteRemember(id) {
+  localStorage.setItem(REM, $('lg-rem').checked ? '1' : '0');
+  if ($('lg-rem').checked) localStorage.setItem(LASTID, id.trim().toLowerCase()); else localStorage.removeItem(LASTID);
+}
+/* Desk lock used until Supabase is set up: the IDs and scrambled passwords
+   (PBKDF2-SHA256) are listed in config.js as deskLogins; make-login.html makes a line. */
+async function pwHash(pw, salt, iter) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const b = await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt:new TextEncoder().encode(salt), iterations:iter || 210000}, k, 256);
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+}
+const deskLogin = id => (window.USTAAD_CONFIG?.deskLogins || []).find(u => String(u.id).trim().toLowerCase() === id.trim().toLowerCase());
+async function localUnlocked() {
+  for (const st of [localStorage, sessionStorage]) {
+    try {
+      const t = JSON.parse(st.getItem(LOCK) || 'null'); if (!t) continue;
+      const u = deskLogin(t.id);
+      if (u && t.h === u.hash.slice(0, 16) && t.until > Date.now()) { AUTH = 'local'; whoShow(u.id); return true; }
+      st.removeItem(LOCK);
+    } catch {}
+  }
+  return false;
+}
+function whoShow(id) { $('login').hidden = true; $('who').hidden = false; $('who-em').textContent = id; $('pw-open').hidden = AUTH === 'local'; }
 const loadScript = src => new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
 function showLogin(msg, err) {
   $('login').hidden = false; $('who').hidden = true;
@@ -929,7 +966,8 @@ async function supaConnect() {
   try { await loadScript('js/supabase.js'); }
   catch { showLogin('Could not reach the login service. Check the internet connection and reload the page.', true); return; }
   const cfg = window.USTAAD_CONFIG;
-  sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:false}});
+  AUTH = 'supabase';
+  sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:false, storage:authStore}});
   sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT' && signedIn) location.replace(location.pathname); });
   const {data} = await sb.auth.getSession();
   if (data.session) afterLogin(data.session); else showLogin();
@@ -946,9 +984,20 @@ $('lg-form').addEventListener('submit', async e => {
   e.preventDefault();
   const id = $('lg-em').value, pw = $('lg-pw').value;
   if (!id.trim() || !pw) { showLogin('Type your ID and password.', true); return; }
+  if (AUTH === 'local') {
+    $('lg-send').disabled = true; $('lg-send').textContent = 'Signing in';
+    const u = deskLogin(id), ok = u && await pwHash(pw, u.salt, u.iter) === u.hash;
+    $('lg-send').disabled = false; $('lg-send').textContent = 'Sign in'; $('lg-pw').value = '';
+    if (!ok) { await new Promise(w => setTimeout(w, 800)); showLogin('Wrong ID or password.', true); $('lg-pw').focus(); return; }
+    noteRemember(id); localStorage.removeItem(LOCK); sessionStorage.removeItem(LOCK);
+    const keep = $('lg-rem').checked;
+    (keep ? localStorage : sessionStorage).setItem(LOCK, JSON.stringify({id:u.id, h:u.hash.slice(0, 16), until:Date.now() + (keep ? 30 : 1) * 864e5}));
+    connect(); return;
+  }
   const email = toEmail(id);
   if (!/^\S+@\S+\.\S+$/.test(email)) { showLogin('Type your full email address as the ID.', true); return; }
   $('lg-send').disabled = true; $('lg-send').textContent = 'Signing in';
+  noteRemember(id);
   const {data, error} = await sb.auth.signInWithPassword({email, password:pw});
   $('lg-send').disabled = false; $('lg-send').textContent = 'Sign in';
   if (error) { $('lg-pw').value = ''; showLogin(authMsg(error), true); $('lg-pw').focus(); return; }
@@ -966,7 +1015,10 @@ $('pw-form').addEventListener('submit', async e => {
   if (error) { m.textContent = /same|different/i.test(error.message) ? 'That is already your password. Choose a new one.' : /weak|short|characters/i.test(error.message) ? 'Supabase says this password is too weak. Make it longer.' : authMsg(error); return; }
   $('pw-form').reset(); $('pw').hidden = true; toast('Password changed. Use the new one on your other devices next time they ask.');
 });
-$('signout').addEventListener('click', async () => { await sb?.auth.signOut(); location.replace(location.pathname); });
+$('signout').addEventListener('click', async () => {
+  localStorage.removeItem(LOCK); sessionStorage.removeItem(LOCK);
+  await sb?.auth.signOut(); location.replace(location.pathname);
+});
 async function afterLogin(session) {
   if (signedIn) return; signedIn = true;
   const em = session.user.email;
@@ -975,7 +1027,7 @@ async function afterLogin(session) {
     signedIn = false; await sb.auth.signOut();
     showLogin(error && /fetch|network/i.test(error.message) ? authMsg(error) : `${shortId(em)} is not on the studio desk list. Ask the owner to add it.`, true); return;
   }
-  $('login').hidden = true; $('who').hidden = false; $('who-em').textContent = shortId(em);
+  whoShow(shortId(em));
   db = supaDb(sb); subscribe('Synced on all your devices');
   offerLocalRecords();
 }

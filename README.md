@@ -2,6 +2,8 @@
 
 The staff dashboard for the Ustaad Auto Spec detailing studio: stock audits, job orders, billing with GST, customer records and next-visit vouchers. Each order status (Received, In progress, Completed, Delivered) has a ready-written WhatsApp or SMS message for the customer.
 
+**Logins:** see [LOGIN-GUIDE.md](LOGIN-GUIDE.md) to change the ID and password or add another login. Until Supabase is set up, the desk is locked with the IDs listed in `config.js` (made with `make-login.html`).
+
 It is a static page with no build step and no server of its own. It works in one of two ways:
 
 - **With login and sync (recommended):** records are kept in a Supabase database, staff sign in with an ID and password, only the logins you allow can see anything, and every device sees the same records live. Follow [SETUP-LOGIN.md](SETUP-LOGIN.md) once; the database rules are in [setup.sql](setup.sql) and the two connection values go in [config.js](config.js).
