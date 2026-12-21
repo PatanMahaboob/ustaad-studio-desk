@@ -97,9 +97,17 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#000;padding:11px 20px;border-radius:999px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;max-width:90vw}
 #toast.on{opacity:1}
 [hidden]{display:none!important}
+#login{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;padding:20px;overflow:auto}
+#login form{width:min(440px,100%);gap:16px}
+#login img{height:44px;justify-self:start}
+#login h1{font-size:44px}
+#lg-msg{margin:0;color:var(--mute)}#lg-msg.err{color:#ff8a8f}
+#who{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--mute);flex:none}
+#mig{margin:0 0 22px}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 @media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}.stack tr.low td:first-child{box-shadow:none}.stack tr.low{box-shadow:inset 3px 0 var(--red);padding-left:10px}}
 </style>
+<script src="config.js"></script>
 <script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
 </head>
 <body>
@@ -109,12 +117,27 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
     <button data-v="overview">Today</button><button data-v="stock">Stock</button><button data-v="orders">Orders</button><button data-v="billing">Billing</button><button data-v="customers">Customers</button><button data-v="vouchers">Vouchers</button>
   </nav>
   <span id="sync">Connecting</span>
+  <span id="who" hidden><span id="who-em"></span><button class="btn sm" type="button" id="signout">Sign out</button></span>
 </header>
+<div id="login" hidden>
+  <form class="card" id="lg-form" novalidate>
+    <img src="img/logo-white.png" alt="Ustaad Auto Spec">
+    <h1>Studio desk</h1>
+    <p id="lg-msg">Sign in with your studio email. We will email you a sign-in link.</p>
+    <label>Email<input id="lg-em" type="email" autocomplete="email" required></label>
+    <button class="btn red" type="submit" id="lg-send">Email me a sign-in link</button>
+    <div id="lg-code" hidden style="display:grid;gap:12px">
+      <label>Or type the code from the email<input id="lg-tok" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
+      <button class="btn" type="button" id="lg-verify">Sign in with the code</button>
+    </div>
+  </form>
+</div>
 
 <main>
 <section id="v-overview">
   <div class="top"><div><h1>Today at the studio</h1><p id="ov-date"></p></div>
     <div class="acts"><button class="btn red" data-go="orders">New order</button><button class="btn" data-go="billing">New bill</button></div></div>
+  <div class="card" id="mig" hidden></div>
   <div class="figs" id="figs"></div>
   <div class="cols">
     <div><h2>Cars in the studio</h2><div id="ov-orders"></div></div>
@@ -123,7 +146,7 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
   </div>
   <div class="card" id="bk" style="margin-top:34px">
     <div class="top" style="margin-bottom:10px"><div><h2 style="margin:0">Backup to this computer</h2><p id="bk-last"></p></div></div>
-    <p class="note">This copy keeps its records in this browser on this computer only, so take a backup every day. Each file is named with the day's date. Copy it to a pen drive or hard disk you keep at home. It is one Excel file with a sheet each for stock, orders, billing, bill items, customers and vouchers, and it opens without this dashboard. The same file restores everything.</p>
+    <p class="note">Take a backup every day. Each file is named with the day's date. Copy it to a pen drive or hard disk you keep at home. It is one Excel file with a sheet each for stock, orders, billing, bill items, customers and vouchers, and it opens without this dashboard. The same file restores everything.</p>
     <div class="acts" style="margin-top:14px"><button class="btn red" type="button" id="bk-xlsx"></button><label class="btn" style="display:inline-flex;align-items:center;cursor:pointer">Restore from backup<input type="file" id="bk-file" accept=".xlsx,.json" hidden></label></div>
     <div id="bk-res" class="box" hidden style="margin-top:14px"></div>
   </div>
@@ -361,7 +384,7 @@ function show(v) {
   if (!VIEWS.includes(v)) v = 'overview';
   VIEWS.forEach(x => $('v-' + x).hidden = x !== v);
   document.querySelectorAll('#tabs button').forEach(b => b.dataset.v === v ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'));
-  if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
+  if (location.hash.slice(1) !== v && !/access_token|error_description/.test(location.hash)) history.replaceState(null, '', '#' + v);
   cur = v; snap();
 }
 let cur = 'overview';
@@ -861,7 +884,17 @@ function start(d) {
   drawLines(); show(location.hash.slice(1)); render(); connect();
 }
 const sync = m => $('sync').textContent = m;
+function subscribe(label) {
+  sync('Loading');
+  const seen = new Set(); const lt = setTimeout(() => seen.size < COLS.length && sync('Still loading'), 10000);
+  COLS.forEach(c => db.collection(c).onSnapshot(s => {
+    const o = {}; s.docs.forEach(x => o[x.id] = x.data()); S[c] = o;
+    seen.add(c); if (seen.size >= COLS.length) { clearTimeout(lt); sync(label); }
+    render();
+  }, err => sync('Could not load ' + c + ': ' + (err?.message || err))));
+}
 async function connect() {
+  if (window.USTAAD_CONFIG?.supabaseUrl && window.USTAAD_CONFIG?.supabaseAnonKey) return supaConnect();
   const tm = setTimeout(() => sync('Still connecting'), 10000);
   try { db = window.claude?.use ? await window.claude.use('db') : null; } catch { db = null; }
   clearTimeout(tm);
@@ -871,14 +904,118 @@ async function connect() {
     try { navigator.storage?.persist?.(); } catch {}
     sync('Saved on this computer only'); render(); return;
   }
-  sync('Loading');
   window.claude.use('mcp').then(m => { mcp = m; render(); }).catch(() => {});
-  const seen = new Set(); const lt = setTimeout(() => seen.size < COLS.length && sync('Still loading'), 10000);
-  COLS.forEach(c => db.collection(c).onSnapshot(s => {
-    const o = {}; s.docs.forEach(x => o[x.id] = x.data()); S[c] = o;
-    seen.add(c); if (seen.size >= COLS.length) { clearTimeout(lt); sync('Saved to the studio database'); }
+  subscribe('Saved to the studio database');
+}
+
+/* ---------- login and sync through Supabase ---------- */
+let sb = null, signedIn = false;
+const loadScript = src => new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
+function showLogin(msg, err) {
+  $('login').hidden = false; $('who').hidden = true;
+  if (msg) { $('lg-msg').textContent = msg; $('lg-msg').classList.toggle('err', !!err); }
+  setTimeout(() => $('lg-em').focus(), 50);
+}
+async function supaConnect() {
+  sync('Connecting');
+  try { await loadScript('js/supabase.js'); }
+  catch { showLogin('Could not reach the login service. Check the internet connection and reload the page.', true); return; }
+  const cfg = window.USTAAD_CONFIG;
+  sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}});
+  sb.auth.onAuthStateChange((ev, session) => { if (session && !signedIn) setTimeout(() => afterLogin(session)); });
+  const {data} = await sb.auth.getSession();
+  if (data.session) afterLogin(data.session); else if (!/access_token/.test(location.hash)) showLogin();
+  if (/error_description/.test(location.hash)) showLogin('That sign-in link has expired or was already used. Ask for a new one.', true);
+}
+const authMsg = e => /signup|not allowed|not found/i.test(e?.message || '') ? 'This email cannot sign in. Ask the owner to add it to the studio desk.'
+  : /rate|seconds|too many/i.test(e?.message || '') ? 'Too many sign-in emails were asked for. Wait a few minutes and try again.'
+  : /fetch|network/i.test(e?.message || '') ? 'No internet connection. Connect and try again.' : (e?.message || 'Sign-in failed.');
+$('lg-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const em = $('lg-em').value.trim().toLowerCase();
+  if (!/^\S+@\S+\.\S+$/.test(em)) { showLogin('Type your full email address.', true); return; }
+  $('lg-send').disabled = true; $('lg-send').textContent = 'Sending';
+  const {error} = await sb.auth.signInWithOtp({email:em, options:{shouldCreateUser:false, emailRedirectTo:location.origin + location.pathname}});
+  $('lg-send').disabled = false; $('lg-send').textContent = 'Email me a sign-in link';
+  if (error) { showLogin(authMsg(error), true); return; }
+  showLogin(`Check ${em}. Open the link in the email on this device, or type the code from it below.`);
+  $('lg-code').hidden = false; $('lg-tok').focus();
+});
+$('lg-verify').addEventListener('click', async () => {
+  const token = $('lg-tok').value.replace(/\s/g, ''); if (!token) return;
+  const {error} = await sb.auth.verifyOtp({email:$('lg-em').value.trim().toLowerCase(), token, type:'email'});
+  if (error) showLogin(/expired|invalid/i.test(error.message) ? 'That code is wrong or has expired. Ask for a new email.' : authMsg(error), true);
+});
+$('signout').addEventListener('click', async () => { await sb?.auth.signOut(); location.replace(location.pathname); });
+async function afterLogin(session) {
+  if (signedIn) return; signedIn = true;
+  const em = session.user.email;
+  const {data, error} = await sb.from('allowed_users').select('email').limit(1);
+  if (error || !data?.length) {
+    signedIn = false; await sb.auth.signOut();
+    showLogin(error && /fetch|network/i.test(error.message) ? authMsg(error) : `${em} is not on the studio desk list. Ask the owner to add it.`, true); return;
+  }
+  $('login').hidden = true; $('who').hidden = false; $('who-em').textContent = em;
+  if (/access_token/.test(location.hash)) history.replaceState(null, '', location.pathname + '#overview');
+  db = supaDb(sb); subscribe('Synced on all your devices');
+  offerLocalRecords();
+}
+function supaDb(sb) {
+  const docs = {}, subs = {}; COLS.forEach(c => { docs[c] = {}; subs[c] = []; });
+  let started = false, loaded = false, joins = 0;
+  const emit = c => subs[c].forEach(([cb]) => cb({docs:Object.entries(docs[c]).map(([id, d]) => ({id, data:() => d}))}));
+  async function load() {
+    try {
+      const fresh = {}; COLS.forEach(c => fresh[c] = {});
+      for (let from = 0; ; from += 1000) {
+        const {data, error} = await sb.from('records').select('col,id,data').order('col').order('id').range(from, from + 999);
+        if (error) throw error;
+        data.forEach(r => { if (fresh[r.col]) fresh[r.col][r.id] = r.data; });
+        if (data.length < 1000) break;
+      }
+      COLS.forEach(c => { docs[c] = fresh[c]; emit(c); }); loaded = true;
+    } catch (e) { COLS.forEach(c => subs[c].forEach(([, er]) => er && er(e))); }
+  }
+  function begin() {
+    if (started) return; started = true; load();
+    sb.channel('records-sync').on('postgres_changes', {event:'*', schema:'public', table:'records'}, p => {
+      const r = p.eventType === 'DELETE' ? p.old : p.new; if (!r || !docs[r.col]) return;
+      if (p.eventType === 'DELETE') delete docs[r.col][r.id]; else docs[r.col][r.id] = r.data;
+      emit(r.col);
+    }).subscribe(st => {
+      if (st === 'SUBSCRIBED' && ++joins > 1 && loaded) load(); /* catch up after the connection drops */
+      if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') sync('Offline: changes will not save');
+      if (st === 'SUBSCRIBED') sync('Synced on all your devices');
+    });
+  }
+  const friendly = e => /fetch|network/i.test(e?.message || '') ? new Error('no internet connection') : /row-level|permission/i.test(e?.message || '') ? new Error('this email is not allowed to change records') : e;
+  return {
+    collection: c => ({onSnapshot: (cb, er) => { subs[c].push([cb, er]); begin(); if (loaded) emit(c); }}),
+    doc: path => { const [c, id] = path.split('/'); return {
+      set: async o => { docs[c][id] = o; const {error} = await sb.from('records').upsert({col:c, id, data:o}); if (error) throw friendly(error); },
+      delete: async () => { delete docs[c][id]; const {error} = await sb.from('records').delete().eq('col', c).eq('id', id); if (error) throw friendly(error); }
+    }; }
+  };
+}
+/* records saved on this computer before the login was turned on */
+function offerLocalRecords() {
+  let j = null; try { j = JSON.parse(localStorage.getItem(LKEY) || 'null'); } catch {}
+  const n = j ? COLS.reduce((a, c) => a + Object.keys(j[c] || {}).length, 0) : 0;
+  if (!n) return;
+  $('mig').hidden = false;
+  $('mig').innerHTML = `<h3>${n} records are still saved on this computer only</h3><p class="note" style="margin:6px 0 12px">They were made before the login was turned on. Upload them so every device has them. Records already online with the same id are kept as they are.</p><div class="acts"><button class="btn red" type="button" id="mig-go">Upload to all devices</button><button class="btn" type="button" id="mig-no">Not now</button></div>`;
+  $('mig-no').onclick = () => $('mig').hidden = true;
+  $('mig-go').onclick = async () => {
+    $('mig-go').disabled = true; $('mig-go').textContent = 'Uploading';
+    let up = 0, bad = 0;
+    for (const c of COLS) for (const [id, d] of Object.entries(j[c] || {})) {
+      if (S[c][id]) continue;
+      try { await db.doc(c + '/' + id).set(d); S[c][id] = d; up++; } catch { bad++; }
+    }
     render();
-  }, err => sync('Could not load ' + c + ': ' + (err?.message || err))));
+    if (!bad) localStorage.removeItem(LKEY);
+    $('mig').innerHTML = `<p style="margin:0">Uploaded ${up} records${bad ? `. ${bad} could not be uploaded, so this computer keeps its copy. Try again later` : ''}.</p>`;
+  };
 }
 window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
 }
