@@ -52,5 +52,6 @@ do $$ begin
   alter publication supabase_realtime add table public.records;
 exception when duplicate_object then null; end $$;
 
--- 4. Your email (add a line like this for each staff member)
+-- 4. Your login: the same email (or ID@idDomain) you create under Authentication -> Users.
+--    Add a line like this for each staff member. Write it in lower case.
 insert into public.allowed_users (email) values ('your.email@example.com') on conflict do nothing;

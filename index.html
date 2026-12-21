@@ -97,8 +97,9 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
 #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--ink);color:#000;padding:11px 20px;border-radius:999px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9;max-width:90vw}
 #toast.on{opacity:1}
 [hidden]{display:none!important}
-#login{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;padding:20px;overflow:auto}
-#login form{width:min(440px,100%);gap:16px}
+#login,#pw{position:fixed;inset:0;z-index:20;background:var(--bg);display:grid;place-items:center;padding:20px;overflow:auto}
+#login form,#pw form{width:min(440px,100%);gap:16px}
+#pw{background:#000c}
 #login img{height:44px;justify-self:start}
 #login h1{font-size:44px}
 #lg-msg{margin:0;color:var(--mute)}#lg-msg.err{color:#ff8a8f}
@@ -117,19 +118,26 @@ a.btn{display:inline-flex;align-items:center;text-decoration:none}
     <button data-v="overview">Today</button><button data-v="stock">Stock</button><button data-v="orders">Orders</button><button data-v="billing">Billing</button><button data-v="customers">Customers</button><button data-v="vouchers">Vouchers</button>
   </nav>
   <span id="sync">Connecting</span>
-  <span id="who" hidden><span id="who-em"></span><button class="btn sm" type="button" id="signout">Sign out</button></span>
+  <span id="who" hidden><span id="who-em"></span><button class="btn sm" type="button" id="pw-open">Change password</button><button class="btn sm" type="button" id="signout">Sign out</button></span>
 </header>
 <div id="login" hidden>
   <form class="card" id="lg-form" novalidate>
     <img src="img/logo-white.png" alt="Ustaad Auto Spec">
     <h1>Studio desk</h1>
-    <p id="lg-msg">Sign in with your studio email. We will email you a sign-in link.</p>
-    <label>Email<input id="lg-em" type="email" autocomplete="email" required></label>
-    <button class="btn red" type="submit" id="lg-send">Email me a sign-in link</button>
-    <div id="lg-code" hidden style="display:grid;gap:12px">
-      <label>Or type the code from the email<input id="lg-tok" inputmode="numeric" autocomplete="one-time-code" maxlength="10"></label>
-      <button class="btn" type="button" id="lg-verify">Sign in with the code</button>
-    </div>
+    <p id="lg-msg">Sign in with your studio ID and password.</p>
+    <label>ID<input id="lg-em" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
+    <label>Password<input id="lg-pw" type="password" autocomplete="current-password" required></label>
+    <label class="ck"><input type="checkbox" id="lg-show">Show password</label>
+    <button class="btn red" type="submit" id="lg-send">Sign in</button>
+  </form>
+</div>
+<div id="pw" hidden>
+  <form class="card" id="pw-form" novalidate>
+    <h2 style="margin:0">Change password</h2>
+    <p id="pw-msg" class="note">At least 10 characters. Your other devices stay signed in.</p>
+    <label>New password<input id="pw-a" type="password" autocomplete="new-password" required></label>
+    <label>Type it again<input id="pw-b" type="password" autocomplete="new-password" required></label>
+    <div class="acts"><button class="btn red" type="submit">Save password</button><button class="btn" type="button" id="pw-cancel">Cancel</button></div>
   </form>
 </div>
 
@@ -384,7 +392,7 @@ function show(v) {
   if (!VIEWS.includes(v)) v = 'overview';
   VIEWS.forEach(x => $('v-' + x).hidden = x !== v);
   document.querySelectorAll('#tabs button').forEach(b => b.dataset.v === v ? b.setAttribute('aria-current','page') : b.removeAttribute('aria-current'));
-  if (location.hash.slice(1) !== v && !/access_token|error_description/.test(location.hash)) history.replaceState(null, '', '#' + v);
+  if (location.hash.slice(1) !== v) history.replaceState(null, '', '#' + v);
   cur = v; snap();
 }
 let cur = 'overview';
@@ -784,7 +792,7 @@ $('np').addEventListener('click', e => {
   if (n === 'copy') copy(msgFor(S.orders[id]));
   if (e.target.closest('a.wa')) mark(id, stOf(S.orders[id]), 'WhatsApp opened for ' + stOf(S.orders[id]).toLowerCase() + ' update');
 });
-addEventListener('keydown', e => { if (e.key === 'Escape') $('np').hidden = true; });
+addEventListener('keydown', e => { if (e.key === 'Escape') { $('np').hidden = true; $('pw').hidden = true; } });
 
 /* ---------- backup ---------- */
 let dl = null;
@@ -921,30 +929,42 @@ async function supaConnect() {
   try { await loadScript('js/supabase.js'); }
   catch { showLogin('Could not reach the login service. Check the internet connection and reload the page.', true); return; }
   const cfg = window.USTAAD_CONFIG;
-  sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:true}});
-  sb.auth.onAuthStateChange((ev, session) => { if (session && !signedIn) setTimeout(() => afterLogin(session)); });
+  sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey, {auth:{persistSession:true, autoRefreshToken:true, detectSessionInUrl:false}});
+  sb.auth.onAuthStateChange((ev, session) => { if (ev === 'SIGNED_OUT' && signedIn) location.replace(location.pathname); });
   const {data} = await sb.auth.getSession();
-  if (data.session) afterLogin(data.session); else if (!/access_token/.test(location.hash)) showLogin();
-  if (/error_description/.test(location.hash)) showLogin('That sign-in link has expired or was already used. Ask for a new one.', true);
+  if (data.session) afterLogin(data.session); else showLogin();
 }
-const authMsg = e => /signup|not allowed|not found/i.test(e?.message || '') ? 'This email cannot sign in. Ask the owner to add it to the studio desk.'
-  : /rate|seconds|too many/i.test(e?.message || '') ? 'Too many sign-in emails were asked for. Wait a few minutes and try again.'
+/* an ID without @ becomes ID@idDomain from config.js; a full email is used as it is */
+const toEmail = id => { id = id.trim().toLowerCase(); const d = window.USTAAD_CONFIG?.idDomain; return id.includes('@') || !d ? id : id + '@' + d; };
+const shortId = em => { const d = window.USTAAD_CONFIG?.idDomain; return d && em.endsWith('@' + d) ? em.slice(0, -d.length - 1) : em; };
+$('lg-show').addEventListener('change', () => $('lg-pw').type = $('lg-show').checked ? 'text' : 'password');
+const authMsg = e => /invalid login|credentials|not found/i.test(e?.message || '') ? 'Wrong ID or password.'
+  : /not confirmed/i.test(e?.message || '') ? 'This ID is not switched on yet. In Supabase, confirm the user.'
+  : /rate|seconds|too many/i.test(e?.message || '') ? 'Too many tries. Wait a few minutes and try again.'
   : /fetch|network/i.test(e?.message || '') ? 'No internet connection. Connect and try again.' : (e?.message || 'Sign-in failed.');
 $('lg-form').addEventListener('submit', async e => {
   e.preventDefault();
-  const em = $('lg-em').value.trim().toLowerCase();
-  if (!/^\S+@\S+\.\S+$/.test(em)) { showLogin('Type your full email address.', true); return; }
-  $('lg-send').disabled = true; $('lg-send').textContent = 'Sending';
-  const {error} = await sb.auth.signInWithOtp({email:em, options:{shouldCreateUser:false, emailRedirectTo:location.origin + location.pathname}});
-  $('lg-send').disabled = false; $('lg-send').textContent = 'Email me a sign-in link';
-  if (error) { showLogin(authMsg(error), true); return; }
-  showLogin(`Check ${em}. Open the link in the email on this device, or type the code from it below.`);
-  $('lg-code').hidden = false; $('lg-tok').focus();
+  const id = $('lg-em').value, pw = $('lg-pw').value;
+  if (!id.trim() || !pw) { showLogin('Type your ID and password.', true); return; }
+  const email = toEmail(id);
+  if (!/^\S+@\S+\.\S+$/.test(email)) { showLogin('Type your full email address as the ID.', true); return; }
+  $('lg-send').disabled = true; $('lg-send').textContent = 'Signing in';
+  const {data, error} = await sb.auth.signInWithPassword({email, password:pw});
+  $('lg-send').disabled = false; $('lg-send').textContent = 'Sign in';
+  if (error) { $('lg-pw').value = ''; showLogin(authMsg(error), true); $('lg-pw').focus(); return; }
+  $('lg-pw').value = ''; afterLogin(data.session);
 });
-$('lg-verify').addEventListener('click', async () => {
-  const token = $('lg-tok').value.replace(/\s/g, ''); if (!token) return;
-  const {error} = await sb.auth.verifyOtp({email:$('lg-em').value.trim().toLowerCase(), token, type:'email'});
-  if (error) showLogin(/expired|invalid/i.test(error.message) ? 'That code is wrong or has expired. Ask for a new email.' : authMsg(error), true);
+$('pw-open').addEventListener('click', () => { $('pw').hidden = false; $('pw-form').reset(); $('pw-msg').textContent = 'At least 10 characters. Your other devices stay signed in.'; $('pw-msg').style.color = ''; $('pw-a').focus(); });
+$('pw-cancel').addEventListener('click', () => $('pw').hidden = true);
+$('pw-form').addEventListener('submit', async e => {
+  e.preventDefault();
+  const a = $('pw-a').value, b = $('pw-b').value, m = $('pw-msg');
+  m.style.color = '#ff8a8f';
+  if (a.length < 10) { m.textContent = 'Use at least 10 characters.'; return; }
+  if (a !== b) { m.textContent = 'The two passwords do not match.'; return; }
+  const {error} = await sb.auth.updateUser({password:a});
+  if (error) { m.textContent = /same|different/i.test(error.message) ? 'That is already your password. Choose a new one.' : /weak|short|characters/i.test(error.message) ? 'Supabase says this password is too weak. Make it longer.' : authMsg(error); return; }
+  $('pw-form').reset(); $('pw').hidden = true; toast('Password changed. Use the new one on your other devices next time they ask.');
 });
 $('signout').addEventListener('click', async () => { await sb?.auth.signOut(); location.replace(location.pathname); });
 async function afterLogin(session) {
@@ -953,10 +973,9 @@ async function afterLogin(session) {
   const {data, error} = await sb.from('allowed_users').select('email').limit(1);
   if (error || !data?.length) {
     signedIn = false; await sb.auth.signOut();
-    showLogin(error && /fetch|network/i.test(error.message) ? authMsg(error) : `${em} is not on the studio desk list. Ask the owner to add it.`, true); return;
+    showLogin(error && /fetch|network/i.test(error.message) ? authMsg(error) : `${shortId(em)} is not on the studio desk list. Ask the owner to add it.`, true); return;
   }
-  $('login').hidden = true; $('who').hidden = false; $('who-em').textContent = em;
-  if (/access_token/.test(location.hash)) history.replaceState(null, '', location.pathname + '#overview');
+  $('login').hidden = true; $('who').hidden = false; $('who-em').textContent = shortId(em);
   db = supaDb(sb); subscribe('Synced on all your devices');
   offerLocalRecords();
 }

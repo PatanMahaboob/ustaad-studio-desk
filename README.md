@@ -4,7 +4,7 @@ The staff dashboard for the Ustaad Auto Spec detailing studio: stock audits, job
 
 It is a static page with no build step and no server of its own. It works in one of two ways:
 
-- **With login and sync (recommended):** records are kept in a Supabase database, only the emails you allow can sign in, and every device sees the same records live. Follow [SETUP-LOGIN.md](SETUP-LOGIN.md) once; the database rules are in [setup.sql](setup.sql) and the two connection values go in [config.js](config.js).
+- **With login and sync (recommended):** records are kept in a Supabase database, staff sign in with an ID and password, only the logins you allow can see anything, and every device sees the same records live. Follow [SETUP-LOGIN.md](SETUP-LOGIN.md) once; the database rules are in [setup.sql](setup.sql) and the two connection values go in [config.js](config.js).
 - **Without it** (while `config.js` is empty): records are kept in the browser of the computer it is opened on and nothing is sent anywhere. In that case:
 
 - always use it on the same computer and the same browser;
